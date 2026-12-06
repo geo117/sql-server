@@ -14,7 +14,7 @@ export default function ConnectionBadge({ state = 'connecting', detail }) {
   const title = detail ? `${label} · ${detail}` : label
 
   return (
-    <span className="conn-pill" data-state={state} role="status" title={title}>
+    <span className="conn-pill" data-state={state} role="status" aria-live="polite" title={title}>
       <span className="conn-pill__dot" aria-hidden="true" />
       <span>{label}</span>
     </span>

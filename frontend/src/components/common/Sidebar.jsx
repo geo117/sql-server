@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom'
-import { FaGaugeHigh, FaGear, FaLinkSlash } from 'react-icons/fa6'
+import { FaChartLine, FaGaugeHigh, FaGear, FaLinkSlash } from 'react-icons/fa6'
 
 import { useMonitor } from '../../context/useMonitor'
 import BrandMark from './BrandMark'
@@ -7,6 +7,7 @@ import ConnectionBadge from './ConnectionBadge'
 
 const NAV_ITEMS = [
   { to: '/', end: true, label: 'Panel', icon: <FaGaugeHigh /> },
+  { to: '/analisis', label: 'Análisis', icon: <FaChartLine /> },
   { to: '/bloqueos', label: 'Bloqueos', icon: <FaLinkSlash />, badge: 'blocked' },
   { to: '/ajustes', label: 'Ajustes', icon: <FaGear /> },
 ]
@@ -26,13 +27,13 @@ export default function Sidebar({ open = false, onNavigate }) {
           <BrandMark size={24} />
         </span>
         <span className="brand__text">
-          <span className="brand__name">SQL Server</span>
-          <span className="brand__tagline">Monitor</span>
+          <span className="brand__name">SQL Monitor</span>
+          <span className="brand__tagline">Consola de operación</span>
         </span>
       </div>
 
       <nav className="nav-group" aria-label="Secciones">
-        <span className="nav-label">Operación</span>
+        <span className="nav-label">Navegación</span>
         {NAV_ITEMS.map((item) => (
           <NavLink
             key={item.to}
@@ -57,7 +58,7 @@ export default function Sidebar({ open = false, onNavigate }) {
       <div className="sidebar__footer">
         <div className="engine-card">
           <div className="engine-card__row">
-            <span className="engine-card__key">Motor</span>
+            <span className="engine-card__key">Estado</span>
             <ConnectionBadge state={connection} />
           </div>
           <div className="engine-card__row">
@@ -72,6 +73,7 @@ export default function Sidebar({ open = false, onNavigate }) {
               {server.product_version ?? '—'}
             </span>
           </div>
+          <div className="engine-card__foot">SQL Monitor · API 1.1</div>
         </div>
       </div>
     </aside>

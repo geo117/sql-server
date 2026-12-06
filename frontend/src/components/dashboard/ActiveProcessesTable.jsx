@@ -106,34 +106,22 @@ export default function ActiveProcessesTable({
         <span className="count-chip">{formatNumber(rows.length)}</span>
 
         <div className="panel__tools">
-          <div className="position-relative">
-            <FaMagnifyingGlass
-              aria-hidden="true"
-              style={{
-                position: 'absolute',
-                left: 12,
-                top: '50%',
-                transform: 'translateY(-50%)',
-                color: 'var(--text-dim)',
-                fontSize: '0.75rem',
-                pointerEvents: 'none',
-              }}
-            />
+          <div className="table-search">
+            <FaMagnifyingGlass aria-hidden="true" />
             <Form.Control
               type="search"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Buscar usuario, host, BD o SPID"
               aria-label="Buscar en procesos activos"
-              style={{ paddingLeft: 32, width: 240, maxWidth: '100%' }}
             />
           </div>
 
           <Form.Select
+            className="table-filter"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
             aria-label="Filtrar procesos"
-            style={{ width: 200 }}
           >
             {Object.entries(FILTERS).map(([value, label]) => (
               <option key={value} value={value}>

@@ -70,7 +70,7 @@ export default function BlockingChain({ item, thresholds, onView, onKill, killin
       </div>
 
       <div className="chain-link" style={{ '--flow-color': tone.color }}>
-        <span className="chain-link__label">contenido</span>
+        <span className="chain-link__label">retención</span>
         <FaArrowRightLong aria-hidden="true" style={{ color: tone.color, fontSize: '1rem' }} />
         <span className="chain-link__wait" style={{ color: tone.color }}>
           {formatMs(item.WaitTime_ms)}

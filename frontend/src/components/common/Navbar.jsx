@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useLocation } from 'react-router-dom'
 import { FaArrowRotateRight, FaBars } from 'react-icons/fa6'
 
@@ -8,9 +9,10 @@ import ConnectionBadge from './ConnectionBadge'
 import RefreshControl from './RefreshControl'
 
 const ROUTE_META = {
-  '/': { kicker: 'Monitoreo', title: 'Panel de procesos' },
-  '/bloqueos': { kicker: 'Contención', title: 'Bloqueos activos' },
-  '/ajustes': { kicker: 'Configuración', title: 'Ajustes y conexión' },
+  '/': { title: 'Procesos y jobs' },
+  '/analisis': { title: 'Análisis' },
+  '/bloqueos': { title: 'Bloqueos' },
+  '/ajustes': { title: 'Ajustes' },
 }
 
 export default function Navbar({ sidebarOpen = false, onToggleSidebar }) {
@@ -20,6 +22,10 @@ export default function Navbar({ sidebarOpen = false, onToggleSidebar }) {
     useMonitor()
 
   const meta = ROUTE_META[pathname] ?? ROUTE_META['/']
+
+  useEffect(() => {
+    document.title = `${meta.title} · SQL Monitor`
+  }, [meta.title])
 
   return (
     <header className="app-topbar">
@@ -36,19 +42,21 @@ export default function Navbar({ sidebarOpen = false, onToggleSidebar }) {
       </button>
 
       <div className="topbar__heading">
-        <span className="topbar__eyebrow">{meta.kicker}</span>
         <h1 className="topbar__title">{meta.title}</h1>
       </div>
 
       <div className="topbar__tools">
-        <RefreshControl value={settings.refreshInterval} onChange={(value) => updateSettings({ refreshInterval: value })} />
+        <RefreshControl
+          value={settings.refreshInterval}
+          onChange={(value) => updateSettings({ refreshInterval: value })}
+        />
 
         <ConnectionBadge state={connection} detail={error ?? undefined} />
 
-        <div className="topbar__meta">
-          <span className="topbar__meta-key">Última lectura</span>
-          <span className="topbar__meta-val" title={lastUpdated ? formatClock(lastUpdated) : ''}>
-            {lastUpdated ? timeAgo(lastUpdated, now) : '—'}
+        <div className="topbar__clock">
+          <span className="topbar__clock-value">{formatClock(now)}</span>
+          <span className="topbar__clock-label">
+            {lastUpdated ? `lectura ${timeAgo(lastUpdated, now)}` : 'esperando lectura'}
           </span>
         </div>
 

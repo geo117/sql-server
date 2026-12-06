@@ -1,37 +1,40 @@
-# Dashboard Monitor de SQL Server
+# SQL Monitor · Consola de operación
 
 Sistema de monitoreo en tiempo real de SQL Server: procesos activos, bloqueos,
-consultas lentas y salud del motor. Pensado para operación y soporte (DBAs).
+jobs del Agente, consultas lentas y salud del motor. Pensado para operación y
+soporte (DBAs).
 
-- **Backend:** API REST + WebSocket en Python (**FastAPI** + `pyodbc` sobre DMV).
-- **Frontend:** SPA en **React 19 + Vite** con tema oscuro empresarial.
-- **UI:** Bootstrap 5 / React Bootstrap, React Icons, React Router y SweetAlert2.
+- **Backend:** API REST + WebSocket con **FastAPI** y `pyodbc` sobre DMV.
+- **Frontend:** SPA **React 19 + Vite**, React Router y SweetAlert2.
+- **UI:** consola oscura de alta densidad, con la paleta corporativa de la
+  especificación y un lenguaje visual de instrumento de sala de control.
 
 ## Arquitectura
 
 ```text
-scanner sql/
-├── backend/                     API FastAPI (ver backend/README.md)
-│   ├── main.py                  Endpoints, validación y seguridad
-│   ├── database.py              Conexión ODBC, configuración y serialización
+sql-server/
+├── backend/
+│   ├── main.py                  Endpoints, seguridad y WebSocket
+│   ├── config.py                Configuración validada al arrancar
+│   ├── database.py              Conexión ODBC, timeouts y serialización
+│   ├── check_connection.py      Diagnóstico de conexión con el .env
 │   ├── requirements.txt
 │   └── .env.example
-├── frontend/                    SPA React (ver frontend/README.md)
+├── frontend/
 │   ├── src/
-│   │   ├── assets/styles/       Sistema de diseño (tokens + componentes)
+│   │   ├── assets/styles/       Sistema de diseño
 │   │   ├── components/
-│   │   │   ├── common/          Sidebar, Navbar, tarjetas, píldoras, skeletons…
-│   │   │   ├── dashboard/       Tablas, cadena de bloqueos, modal de detalle
-│   │   │   └── layout/          DashboardLayout (shell + navegación)
-│   │   ├── context/             Estado global y polling (MonitorProvider)
-│   │   ├── hooks/               useNow, useKillProcess, useProcessDetail
-│   │   ├── pages/               Dashboard, Bloqueos, Ajustes
+│   │   │   ├── common/          Shell, navbar, lecturas, píldoras…
+│   │   │   ├── dashboard/       Traza, alertas, jobs, bloqueos, modales
+│   │   │   └── layout/          DashboardLayout
+│   │   ├── context/             Polling y estado global
+│   │   ├── hooks/               Confirmaciones y estado de UI
+│   │   ├── pages/               Panel, Bloqueos, Ajustes
 │   │   ├── services/            Cliente HTTP y preferencias
 │   │   └── utils/               Formato, procesos, escape y alertas
-│   ├── vite.config.js           Proxy /api y /ws hacia el backend
-│   └── package.json
-├── analisis-seguridad/          Informe de análisis de seguridad
-└── especificaciones_del_proyecto_y_prompt_de_construcci_n.md
+│   └── vite.config.js
+├── especificaciones_del_proyecto_y_prompt_de_construcci_n.md
+└── README.md
 ```
 
 ## Requisitos
@@ -41,6 +44,7 @@ scanner sql/
 - Node.js 20.19+ (recomendado para Vite 8).
 - Un login de SQL Server con `VIEW SERVER STATE` y, solo si se usará `KILL`,
   `ALTER ANY CONNECTION`.
+- Acceso de lectura a `msdb` para la vista de jobs del Agente (opcional).
 
 ## Cómo ejecutarlo
 
@@ -52,17 +56,30 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 copy .env.example .env      # completa tus credenciales reales
-uvicorn main:app --reload --port 8000
+python main.py              # http://127.0.0.1:8000
 ```
 
-Documentación interactiva del API: <http://localhost:8000/docs>
+La configuración se valida al arrancar: si falta un dato obligatorio o hay una
+combinación insegura, el proceso falla con un mensaje explícito antes de
+aceptar tráfico. Documentación interactiva: <http://localhost:8000/docs>
+(desactivada en producción salvo que `EXPOSE_DOCS=true`).
+
+Para diagnosticar la conexión antes de abrir el panel:
+
+```bash
+cd backend
+python check_connection.py
+```
+
+El script lee el mismo `.env`, no muestra la contraseña y comprueba driver,
+TCP, login, DMV, permisos y acceso a `msdb`. Admite `--timeout` y `--json`.
 
 **2. Frontend**
 
 ```bash
 cd frontend
 npm install
-npm run dev                 # http://localhost:5173
+npm run dev                 # http://127.0.0.1:5173
 ```
 
 El frontend habla con el backend a través del proxy de Vite (`/api` y `/ws`),
@@ -74,6 +91,8 @@ así que en desarrollo no necesitas configurar CORS.
 
 | Variable | Por defecto | Descripción |
 |---|---|---|
+| `ENVIRONMENT` | `development` | `production` exige `API_KEY` y desactiva `/docs`. |
+| `API_HOST` / `API_PORT` | `127.0.0.1` / `8000` | Interfaz de escucha cuando se ejecuta `python main.py`. |
 | `DB_SERVER` | `localhost` | Servidor/instancia de SQL Server. |
 | `DB_NAME` | `master` | Base de datos inicial de la conexión. |
 | `DB_USER` / `DB_PASSWORD` | — | Credenciales de autenticación SQL Server. |
@@ -82,20 +101,34 @@ así que en desarrollo no necesitas configurar CORS.
 | `DB_ENCRYPT` | `yes` | Cifrado de la conexión. |
 | `DB_TRUST_SERVER_CERTIFICATE` | `no` | `yes` solo en entornos internos de confianza. |
 | `DB_TIMEOUT` | `15` | Segundos de espera del login a SQL Server. |
-| `API_KEY` | vacío | Si se define, todas las rutas `/api` exigen `X-API-Key`. |
-| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Lista blanca de orígenes separada por comas. |
-| `KILL_MIN_USER_SPID` | `51` | SPIDs menores se consideran de sistema y no se pueden terminar. |
+| `DB_QUERY_TIMEOUT` | `20` | Segundos máximos por consulta. |
+| `DB_MAX_CONCURRENCY` | `8` | Consultas simultáneas contra SQL Server. |
+| `API_KEY` | vacío | Si se define (mínimo 16 caracteres), todas las rutas `/api` y `/ws` exigen autenticación. |
+| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Lista blanca de orígenes; `*` se rechaza. |
+| `ALLOWED_HOSTS` | vacío | Hosts permitidos por `Host`; vacío desactiva la comprobación. |
+| `EXPOSE_DOCS` | `true` en development | Expone `/docs` y `/openapi.json`. |
+| `KILL_MIN_USER_SPID` | `51` | SPIDs menores se consideran de sistema. |
+| `KILL_PROTECTED_LOGINS` | cuentas de servicio | Logins que nunca se pueden terminar. |
 | `KILL_RATE_LIMIT_PER_MINUTE` | `10` | Máximo de intentos de `KILL` por minuto y cliente. |
-
-`database.py` valida la configuración al conectar: si
-`DB_TRUSTED_CONNECTION=yes` y además hay usuario/contraseña, la conexión falla
-con un mensaje explícito para evitar configuraciones contradictorias.
+| `STOP_JOB_RATE_LIMIT_PER_MINUTE` | `10` | Máximo de detenciones de jobs por minuto y cliente. |
+| `READ_RATE_LIMIT_PER_MINUTE` | `600` | Máximo de lecturas por minuto y cliente. |
+| `JOB_STUCK_MINUTES` | `60` | Minutos antes de marcar un job como «sin respuesta». |
+| `HISTORY_ENABLED` | `yes` | Activa el muestreador en segundo plano para la vista de análisis. |
+| `HISTORY_INTERVAL_SECONDS` | `10` | Frecuencia de muestreo del histórico. |
+| `HISTORY_MAX_SAMPLES` | `120` | Muestras conservadas en memoria. |
+| `SLOW_QUERY_MS` | `5000` | Umbral para etiquetar una muestra como lenta en el histórico. |
+| `MAX_SQL_CHARS` / `MAX_PLAN_CHARS` / `MAX_MESSAGE_CHARS` | `20000` / `262144` / `8000` | Recorte de texto libre en las respuestas. |
 
 ### Frontend (`frontend/.env`)
 
 | Variable | Por defecto | Descripción |
 |---|---|---|
 | `VITE_API_BASE_URL` | vacío | URL absoluta del backend. Vacío = mismo origen (proxy de Vite). |
+| `VITE_PROXY_TARGET` | `http://localhost:8000` | Destino del proxy de desarrollo. |
+| `VITE_DEV_HOST` | `127.0.0.1` | Interfaz del servidor de desarrollo. |
+
+La URL del API y la API key también se pueden cambiar en **Ajustes**; la clave
+se guarda en `sessionStorage` y se borra al cerrar la pestaña.
 
 ## API
 
@@ -105,96 +138,92 @@ con un mensaje explícito para evitar configuraciones contradictorias.
 | `GET` | `/api/active-processes` | Procesos de usuario activos (CPU, lecturas, duración, T-SQL y plan). |
 | `GET` | `/api/blocked-processes` | Bloqueos activos con usuario, host y T-SQL del bloqueador. |
 | `GET` | `/api/server-stats` | Sesiones, bloqueos, CPU, E/S e información de la instancia. |
-| `POST` | `/api/kill-process/{spid}` | Termina una sesión (validado y con rate limit). |
-| `WS` | `/ws/monitor?interval=5` | Snapshot combinado en vivo (el frontend usa polling por defecto). |
+| `GET` | `/api/history` | Muestras recientes del motor para las gráficas de tendencia. |
+| `GET` | `/api/jobs` | Jobs del Agente con estado, bloqueo, BD y script en curso. |
+| `POST` | `/api/jobs/stop` | Detiene un job. Cuerpo: `{"job_name": "...", "confirm": true}`. |
+| `POST` | `/api/kill-process/{spid}` | Termina una sesión. Cuerpo: `{"confirm": true}`. |
+| `WS` | `/ws/monitor?interval=5` | Snapshot combinado. La API key se envía en el primer mensaje: `{"type":"auth","api_key":"..."}`. |
 
 Los endpoints que consultan SQL Server son síncronos (`def`), de modo que
-FastAPI los ejecuta en su pool de hilos y no bloquea el bucle de eventos.
+FastAPI los ejecuta en su pool de hilos y no bloquea el bucle de eventos. Un
+semáforo limita cuántas consultas simultáneas llegan al motor.
 
 ## Funcionalidades
 
 ### Panel (`/`)
 
-- Franja de la instancia: nombre, edición, versión, arranque, núcleos y memoria.
-- Métricas en vivo: sesiones activas, procesos bloqueados, CPU del motor y carga
-  de E/S, con resaltado de severidad.
-- Sparklines de tendencia (últimas 40 lecturas) para sesiones, bloqueos y CPU.
-- Tabla de procesos activos ordenable y filtrable por texto, bloqueados o
-  consultas lentas (máximo de 300 filas renderizadas).
-- Modal de detalle con T-SQL y plan de ejecución.
+- Manifiesto de la instancia: nombre, edición, versión, arranque, núcleos y memoria.
+- **Traza del motor**: sesiones y bloqueos con una línea vertical por lectura.
+  Las lecturas con bloqueo se marcan en rojo y las lentas en ámbar.
+- **Inspector de la traza**: al seleccionar un punto se ve la fecha/hora, el
+  usuario, el SPID, la base de datos, el host, el programa y el script del
+  proceso que explica esa lectura (bloqueador, consulta lenta o mayor CPU).
+- Rack de lecturas: sesiones, bloqueos, CPU, jobs del Agente y E/S lógica.
+- **Franja de atención** derivada de la lectura: bloqueos, jobs fallidos,
+  consultas lentas, CPU alta y jobs en ejecución.
+- Tabla de jobs del Agente con estado, script, última ejecución y errores.
+- Tabla de procesos activos ordenable, filtrable y buscable (máximo de 300 filas).
+- Modales de detalle con T-SQL, plan de ejecución y script del job.
 - Banner de conexión: aviso de datos parciales o sin conexión con reintento.
+
+### Análisis (`/analisis`)
+
+- **CPU por proceso** y **lecturas lógicas por proceso**: barras verticales
+  ordenadas de mayor a menor, con un color estable por SPID. Al hacer clic en
+  una barra se abre la ficha del proceso.
+- **E/S ejecutada** y **consumo de lectura/escritura**: líneas con puntos,
+  doble eje cuando hace falta y líneas verticales rojas/ámbar en cada lectura
+  con bloqueo o lentitud.
+- Resumen de la ventana: minutos, lecturas, eventos, umbral y última lectura.
+- El histórico lo produce el backend cada `HISTORY_INTERVAL_SECONDS`; la SPA lo
+  recupera al cargar y sigue acumulando sus propias lecturas.
 
 ### Bloqueos (`/bloqueos`)
 
-- Cadenas visuales *bloqueador ➔ bloqueado* con el tiempo de espera.
+- Cadenas visuales **bloqueador ➔ bloqueado** con el tiempo de espera como
+  intensidad y el tipo de espera.
 - Umbrales configurables de advertencia y espera crítica (ámbar/rojo).
 - Acceso al detalle de las sesiones implicadas y a la acción `KILL`.
 
 ### Ajustes (`/ajustes`)
 
-- Umbral de consulta lenta, advertencia de espera y espera crítica.
+- Conexión al backend: URL, API key con visibilidad controlada, guardado y
+  prueba de conexión.
+- Umbrales de consulta lenta, advertencia de espera y espera crítica.
 - Auto-refresco configurable: 3 s, 5 s, 10 s o pausa.
-- Restauración de valores por defecto.
-- Recordatorios de seguridad y última lectura.
-
-Las preferencias se guardan en `sessionStorage` (se pierden al cerrar la
-pestaña) y se validan al cargarlas para descartar valores corruptos.
-
-### Acción KILL
-
-- Doble confirmación en el cliente con el detalle de la sesión.
-- Validación en el servidor: SPID entero, positivo, `>= KILL_MIN_USER_SPID` y
-  verificado como proceso de usuario.
-- Rate limit por IP real de la conexión.
-- Ejecución en una conexión dedicada con `autocommit=True`: `KILL` no puede
-  correr dentro de una transacción de usuario (error 6115 de SQL Server).
-
-### Navegación y layout
-
-- **Escritorio:** el sidebar arranca contraído como rail de iconos (76 px).
-  El botón de hamburguesa de la navbar lo expande (250 px) y lo vuelve a
-  contraer; al elegir una opción del menú se contrae automáticamente.
-- Los iconos conservan `title` y etiqueta accesible cuando el texto está oculto;
-  el badge de bloqueos se mantiene visible sobre el icono.
-- `Escape` cierra el menú. El estado expandido se asocia a la ruta actual, por
-  lo que una navegación lo devuelve al modo compacto.
-- **Móvil/tablet (≤ 1024 px):** el sidebar funciona como drawer fuera del
-  canvas, con velo de fondo; se abre con la hamburguesa y se cierra al navegar,
-  con `Escape` o al tocar el velo.
-- La transición de ancho respeta `prefers-reduced-motion`.
-
-## Cambios recientes
-
-- Sidebar contraíble: rail de iconos por defecto, expansión desde la navbar y
-  contracción automática al elegir una opción.
-- `DB_TIMEOUT` sube a 15 s por defecto y el cliente HTTP espera hasta 20 s
-  (incluido `KILL` y las lecturas del panel) para tolerar latencia de red.
-- `KILL` se ejecuta en una conexión con `autocommit=True`, evitando el error
-  6115 de SQL Server.
-- Los endpoints de base de datos pasan a funciones síncronas para que FastAPI
-  las ejecute en su pool de hilos.
-- Validación temprana de configuraciones contradictorias en `database.py`
-  (autenticación Windows junto con usuario/contraseña).
+- Restauración de valores por defecto y recordatorios de seguridad.
 
 ## Seguridad
 
-Antes de exponer el sistema fuera de `localhost`:
+El monitor muestra texto de consultas, usuarios y hosts, y puede ejecutar
+`KILL`. Los controles implementados son:
 
-1. Define `API_KEY` en `backend/.env` (todas las rutas `/api` pasan a exigir la
-   cabecera `X-API-Key`).
-2. Restringe `CORS_ORIGINS` a los orígenes reales. Nunca `*`.
-3. Sirve el backend por HTTPS, idealmente detrás de una red interna o VPN.
-4. Usa un login de SQL Server con el mínimo privilegio: `VIEW SERVER STATE` y,
-   solo si necesitas `KILL`, `ALTER ANY CONNECTION`.
-5. No subas `.env` al repositorio (ya está en `.gitignore`).
+- **API key obligatoria en producción** y comparación en tiempo constante.
+- **Arranque encapsulado en loopback** por defecto; CORS y `Host` por listas
+  blancas, con rechazo explícito de `*`.
+- **Acciones destructivas con confirmación en el cuerpo JSON** (`confirm: true`),
+  lo que obliga a un preflight CORS y evita CSRF cuando no hay API key.
+- `KILL` valida rango, `is_user_process`, que no sea la sesión del propio
+  monitor y que el login no esté en la lista de cuentas de servicio protegidas.
+- Rate limit por cliente para lecturas y acciones; semáforo de concurrencia
+  contra SQL Server; timeouts de login y de consulta.
+- Recorte de SQL, planes y mensajes para que una respuesta no crezca sin límite.
+- Errores internos registrados en servidor y mensajes genéricos al cliente.
+- Cabeceras `nosniff`, `DENY`, `no-referrer`, CSP cerrada en `/api` y
+  `Cache-Control: no-store`.
+- WebSocket autenticado en el primer mensaje, nunca por query string.
 
-El backend valida cada `KILL` (entero, `>= KILL_MIN_USER_SPID`, verificado como
-proceso de usuario), aplica rate limit, compara la API key en tiempo constante y
-devuelve mensajes genéricos al cliente sin filtrar detalles internos. El
-frontend escapa todo el contenido de la base de datos (sin
-`dangerouslySetInnerHTML`), usa `utils/escape.js` en los diálogos de SweetAlert2
-y confirma dos veces antes de terminar una sesión. La API key y las preferencias
-viven en `sessionStorage`, reduciendo el tiempo de exposición ante un XSS.
+En el frontend:
+
+- Sin `dangerouslySetInnerHTML`; SweetAlert2 escapa todo valor de la base de datos.
+- `sanitizeBaseUrl` rechaza esquemas no http(s), credenciales embebidas y rutas
+  protocol-relativas (`//otro-origen`), que podrían enviar la API key fuera.
+- La API key vive en `sessionStorage` y no se escribe en la URL.
+- El servidor de desarrollo escucha en `127.0.0.1` y añade cabeceras defensivas.
+
+Antes de exponerlo fuera de la máquina: define `API_KEY`, usa HTTPS, restringe
+`CORS_ORIGINS` y `ALLOWED_HOSTS`, y emplea un login de SQL Server con el mínimo
+privilegio.
 
 ## Calidad y compilación
 
@@ -209,4 +238,3 @@ npm run preview   # sirve el build
 
 - [`backend/README.md`](backend/README.md) — API, variables y controles de seguridad.
 - [`frontend/README.md`](frontend/README.md) — arquitectura, sistema de diseño y accesibilidad.
-- [`analisis-seguridad/README.md`](analisis-seguridad/README.md) — análisis de seguridad del proyecto.

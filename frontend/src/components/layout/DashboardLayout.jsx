@@ -6,7 +6,13 @@ import Sidebar from '../common/Sidebar'
 
 export default function DashboardLayout() {
   const { pathname } = useLocation()
-  const [openPath, setOpenPath] = useState(null)
+  // En escritorio el rail arranca expandido; en móvil, cerrado para no tapar
+  // el contenido con el drawer. Al navegar vuelve al modo compacto.
+  const [openPath, setOpenPath] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(min-width: 1025px)').matches
+      ? pathname
+      : null,
+  )
 
   // El sidebar se considera expandido solo para la ruta actual.
   // Al navegar, `pathname` cambia y vuelve a su estado compacto (solo iconos).

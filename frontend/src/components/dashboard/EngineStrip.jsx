@@ -12,7 +12,7 @@ function Item({ label, value, title }) {
   )
 }
 
-/** Resumen de la instancia: qué motor, dónde y con cuántos recursos. */
+/** Manifiesto de la instancia: qué motor, dónde y con cuántos recursos. */
 export default function EngineStrip({ server = {} }) {
   const memory = toNumber(server.memory_mb)
   const cores = toNumber(server.cpu_count)
@@ -30,7 +30,11 @@ export default function EngineStrip({ server = {} }) {
             : '—'
         }
       />
-      <Item label="Arranque" value={startedAt ? formatClock(startedAt) : '—'} title={server.start_time} />
+      <Item
+        label="Arranque"
+        value={startedAt ? formatClock(startedAt) : '—'}
+        title={server.start_time}
+      />
       <Item label="Núcleos" value={cores ? formatNumber(cores) : '—'} />
       <Item label="Memoria" value={memory ? `${formatNumber(memory)} MB` : '—'} />
     </div>

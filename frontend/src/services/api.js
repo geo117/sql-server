@@ -3,6 +3,9 @@
  *
  * - Base URL y API key se leen de las preferencias del operador.
  * - Toda petición tiene timeout mediante AbortController.
+ * - Las acciones destructivas envían un cuerpo JSON con `confirm: true`:
+ *   además de documentar la intención, obliga a un preflight CORS y evita CSRF
+ *   cuando el backend corre sin API key en una red local.
  * - Los errores se normalizan a ApiError con `status` y mensaje del backend.
  */
 
@@ -21,21 +24,25 @@ export class ApiError extends Error {
   }
 }
 
+function environmentBase() {
+  return sanitizeBaseUrl(import.meta.env.VITE_API_BASE_URL ?? '')
+}
+
 function resolveBase(overrideBase) {
   if (typeof overrideBase === 'string') {
-    return sanitizeBaseUrl(overrideBase) || (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '')
+    return sanitizeBaseUrl(overrideBase) || environmentBase()
   }
   const settings = getSettings()
-  return (settings.apiBaseUrl || import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '')
+  return settings.apiBaseUrl || environmentBase()
 }
 
 function resolveKey(overrideKey) {
-  if (typeof overrideKey === 'string') return overrideKey
+  if (typeof overrideKey === 'string') return overrideKey.trim()
   return getSettings().apiKey
 }
 
 async function request(path, options = {}) {
-  const { method = 'GET', signal, timeoutMs = DEFAULT_TIMEOUT_MS, baseUrl, apiKey } = options
+  const { method = 'GET', signal, timeoutMs = DEFAULT_TIMEOUT_MS, baseUrl, apiKey, body } = options
   const controller = new AbortController()
   const timer = window.setTimeout(() => controller.abort(), timeoutMs)
 
@@ -49,18 +56,27 @@ async function request(path, options = {}) {
   const key = resolveKey(apiKey)
   if (key) headers['X-API-Key'] = key
 
+  const init = {
+    method,
+    headers,
+    signal: controller.signal,
+    cache: 'no-store',
+    credentials: 'omit',
+  }
+
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    init.body = JSON.stringify(body)
+  }
+
   try {
-    const response = await fetch(`${resolveBase(baseUrl)}${path}`, {
-      method,
-      headers,
-      signal: controller.signal,
-    })
+    const response = await fetch(`${resolveBase(baseUrl)}${path}`, init)
 
     if (!response.ok) {
       let detail = `El servidor respondió ${response.status}.`
       try {
-        const body = await response.json()
-        if (body && typeof body.detail === 'string') detail = body.detail
+        const payload = await response.json()
+        if (payload && typeof payload.detail === 'string') detail = payload.detail
       } catch {
         /* respuesta sin cuerpo JSON */
       }
@@ -101,6 +117,10 @@ export function getJobs(signal) {
   return request('/api/jobs', { signal })
 }
 
+export function getHistory(signal) {
+  return request('/api/history', { signal })
+}
+
 /**
  * Ejecuta las lecturas en paralelo. Nunca rechaza: informa qué respondió.
  */
@@ -131,7 +151,11 @@ export function killProcess(spid) {
   if (!Number.isInteger(normalized) || normalized <= 0) {
     return Promise.reject(new ApiError('SPID inválido.', { status: 0 }))
   }
-  return request(`/api/kill-process/${normalized}`, { method: 'POST', timeoutMs: 20000 })
+  return request(`/api/kill-process/${normalized}`, {
+    method: 'POST',
+    timeoutMs: 20000,
+    body: { confirm: true },
+  })
 }
 
 /** Detiene un job del Agente (el backend ejecuta EXEC msdb.dbo.sp_stop_job). */
@@ -140,9 +164,10 @@ export function stopJob(jobName) {
   if (!name) {
     return Promise.reject(new ApiError('Nombre de job inválido.', { status: 0 }))
   }
-  return request(`/api/jobs/stop?name=${encodeURIComponent(name)}`, {
+  return request('/api/jobs/stop', {
     method: 'POST',
     timeoutMs: 30000,
+    body: { job_name: name, confirm: true },
   })
 }
 

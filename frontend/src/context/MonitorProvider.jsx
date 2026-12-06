@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { fetchSnapshot, killProcess as apiKillProcess, stopJob as apiStopJob } from '../services/api'
+import { fetchSnapshot, getHistory, killProcess as apiKillProcess, stopJob as apiStopJob } from '../services/api'
 import { getSettings, resetSettings, saveSettings } from '../services/settings'
+import { buildFocus, isSlowQuery } from '../utils/process'
+import { toNumber } from '../utils/format'
 import { MonitorContext } from './monitorContext'
 
-const HISTORY_LIMIT = 40
+const HISTORY_LIMIT = 240
 
 export function MonitorProvider({ children }) {
   const [activeProcesses, setActiveProcesses] = useState([])
@@ -23,12 +25,49 @@ export function MonitorProvider({ children }) {
   const inFlight = useRef(false)
   const abortRef = useRef(null)
   const mountedRef = useRef(true)
+  const settingsRef = useRef(settings)
+
+  useEffect(() => {
+    settingsRef.current = settings
+  }, [settings])
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
       abortRef.current?.abort()
+    }
+  }, [])
+
+  // El backend muestrea el motor en segundo plano. Al cargar la SPA se
+  // recuperan esas muestras para que la traza y la vista de análisis no
+  // empiecen vacías en una pestaña nueva.
+  useEffect(() => {
+    let cancelled = false
+    const controller = new AbortController()
+
+    getHistory(controller.signal)
+      .then((payload) => {
+        if (cancelled) return
+        const samples = Array.isArray(payload?.samples)
+          ? payload.samples.filter((point) => Number.isFinite(Number(point?.t)))
+          : []
+        if (!samples.length) return
+
+        setHistory((previous) => {
+          const byTime = new Map()
+          for (const point of previous) byTime.set(point.t, point)
+          for (const point of samples) byTime.set(point.t, point)
+          return [...byTime.values()].sort((a, b) => a.t - b.t).slice(-HISTORY_LIMIT)
+        })
+      })
+      .catch(() => {
+        /* sin histórico disponible: el polling normal seguirá alimentando la traza */
+      })
+
+    return () => {
+      cancelled = true
+      controller.abort()
     }
   }, [])
 
@@ -61,17 +100,50 @@ export function MonitorProvider({ children }) {
         const stats = snapshot.serverStats?.stats ?? {}
         const cpu =
           snapshot.serverStats?.sql_cpu_percent ?? Math.round(Number(stats.avg_cpu_ms ?? 0))
+        const active = snapshot.activeProcesses ?? []
+        const blockedRows = snapshot.blockedProcesses ?? []
+        const slowQueryMs = settingsRef.current.slowQueryMs
+        const slowCount = active.filter((row) =>
+          isSlowQuery(row.elapsed_time_ms, slowQueryMs),
+        ).length
+        const maxElapsed = active.reduce(
+          (max, row) => Math.max(max, toNumber(row.elapsed_time_ms)),
+          0,
+        )
+        const reads =
+          stats.total_physical_reads ?? active.reduce((sum, row) => sum + toNumber(row.reads), 0)
+        const logicalReads =
+          stats.total_logical_reads ??
+          active.reduce((sum, row) => sum + toNumber(row.logical_reads), 0)
+        const writes =
+          stats.total_writes ?? active.reduce((sum, row) => sum + toNumber(row.writes), 0)
+        const focusContext = {
+          activeProcesses: active,
+          blockedProcesses: blockedRows,
+          slowQueryMs,
+        }
+        const blockFocus = buildFocus({ ...focusContext, mode: 'blocking' })
+        const slowFocus = buildFocus({ ...focusContext, mode: 'slow' })
+
         setHistory((previous) =>
           [
             ...previous,
             {
               t: timestamp,
-              sessions: Number(stats.active_sessions ?? snapshot.activeProcesses?.length ?? 0),
-              blocked: Number(stats.blocked_sessions ?? snapshot.blockedProcesses?.length ?? 0),
+              sessions: Number(stats.active_sessions ?? active.length),
+              blocked: Number(stats.blocked_sessions ?? blockedRows.length),
               cpu: Number(cpu ?? 0),
-              jobs: Number(
-                snapshot.jobs?.summary?.running_jobs ?? snapshot.jobs?.running?.length ?? 0,
-              ),
+              jobs: Number(snapshot.jobs?.summary?.running_jobs ?? snapshot.jobs?.running?.length ?? 0),
+              requests: Number(stats.active_requests ?? active.length),
+              elapsed: Number(stats.avg_elapsed_ms ?? 0),
+              reads: Number(reads ?? 0),
+              logicalReads: Number(logicalReads ?? 0),
+              writes: Number(writes ?? 0),
+              slow: slowCount,
+              maxElapsed,
+              focus: buildFocus(focusContext),
+              blockFocus,
+              slowFocus,
             },
           ].slice(-HISTORY_LIMIT),
         )
@@ -106,7 +178,9 @@ export function MonitorProvider({ children }) {
   }, [refresh, settings.refreshInterval])
 
   const updateSettings = useCallback((partial) => {
-    setSettings(saveSettings(partial))
+    const next = saveSettings(partial)
+    setSettings(next)
+    return next
   }, [])
 
   const resetAllSettings = useCallback(() => {

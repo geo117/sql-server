@@ -10,33 +10,19 @@ import {
 
 import ActiveProcessesTable from '../components/dashboard/ActiveProcessesTable'
 import AgentJobsPanel from '../components/dashboard/AgentJobsPanel'
+import AlertFeed from '../components/dashboard/AlertFeed'
 import EngineStrip from '../components/dashboard/EngineStrip'
 import JobDetailModal from '../components/dashboard/JobDetailModal'
 import ProcessDetailModal from '../components/dashboard/ProcessDetailModal'
+import PulsePanel from '../components/dashboard/PulsePanel'
 import Skeleton from '../components/common/Skeleton'
-import Sparkline from '../components/common/Sparkline'
 import StatCard from '../components/common/StatCard'
 import { useMonitor } from '../context/useMonitor'
 import { useKillProcess } from '../hooks/useKillProcess'
 import { useProcessDetail } from '../hooks/useProcessDetail'
 import { useStopJob } from '../hooks/useStopJob'
 import { formatCompact, formatMs, formatNumber, toNumber } from '../utils/format'
-import { describeActiveProcess, isSlowQuery } from '../utils/process'
-
-function Vital({ label, value, data, color, unit }) {
-  return (
-    <div className="vital">
-      <div className="vital__head">
-        <span className="vital__label">{label}</span>
-        <span className="vital__value">
-          {value}
-          {unit ? <span className="stat-card__unit"> {unit}</span> : null}
-        </span>
-      </div>
-      <Sparkline data={data} color={color} label={`${label} en el tiempo`} />
-    </div>
-  )
-}
+import { describeActiveProcess, focusToProcess, isSlowQuery } from '../utils/process'
 
 /** Esqueleto de carga para no mostrar ceros que parezcan "todo bien". */
 function DashboardLoading() {
@@ -46,23 +32,32 @@ function DashboardLoading() {
         Cargando datos del servidor…
       </p>
 
-      <div className="engine-strip">
-        {Array.from({ length: 5 }).map((_, index) => (
+      <div className="engine-strip" aria-hidden="true">
+        {Array.from({ length: 6 }).map((_, index) => (
           <div className="engine-strip__item" key={index}>
-            <Skeleton width={64} height={10} />
-            <Skeleton width={108} height={16} style={{ marginTop: 8 }} />
+            <Skeleton width={58} height={9} />
+            <Skeleton width={104} height={14} style={{ marginTop: 7 }} />
           </div>
         ))}
       </div>
 
-      <div className="stat-grid">
+      <div className="readout-rail readout-rail--row" aria-hidden="true">
         {Array.from({ length: 5 }).map((_, index) => (
           <div className="stat-card" key={index}>
-            <Skeleton width={96} height={11} />
-            <Skeleton width={132} height={30} style={{ marginTop: 14 }} />
-            <Skeleton width="62%" height={10} />
+            <Skeleton width={34} height={34} />
+            <div>
+              <Skeleton width={110} height={10} />
+              <Skeleton width={150} height={9} style={{ marginTop: 8 }} />
+            </div>
+            <Skeleton width={54} height={22} />
           </div>
         ))}
+      </div>
+
+      <div className="skeleton-panel">
+        <Skeleton width={170} height={15} />
+        <Skeleton width="100%" height={165} style={{ marginTop: 18 }} />
+        <Skeleton width="72%" height={12} style={{ marginTop: 16 }} />
       </div>
 
       <section className="panel">
@@ -76,7 +71,7 @@ function DashboardLoading() {
         </div>
       </section>
 
-      <section className="panel" style={{ marginTop: 'var(--sp-5)' }}>
+      <section className="panel" style={{ marginTop: 'var(--sp-4)' }}>
         <div className="panel__head">
           <Skeleton width={170} height={16} />
         </div>
@@ -128,7 +123,8 @@ export default function DashboardPage() {
   const jobsUnavailable = jobs !== null && jobs.available === false
   const jobsSummary = jobs?.summary ?? {}
   const jobRows = Array.isArray(jobs?.jobs) ? jobs.jobs : []
-  const runningJobs = toNumber(jobsSummary.running_jobs) || jobRows.filter((j) => j.is_running).length
+  const runningJobs =
+    toNumber(jobsSummary.running_jobs) || jobRows.filter((job) => job.is_running).length
   const enabledJobs = toNumber(jobsSummary.enabled_jobs)
   const failedJobs = toNumber(jobsSummary.failed_last_24h)
 
@@ -145,6 +141,7 @@ export default function DashboardPage() {
   const handleView = (row) => open(describeActiveProcess(row))
   const handleKill = async (row) => terminate(describeActiveProcess(row))
   const handleViewJobScript = (job) => setSelectedJob(job)
+  const handleOpenFocus = (focus) => open(focusToProcess(focus))
   const handleStopJob = async (job) => {
     await stopAgentJob(job)
   }
@@ -164,7 +161,9 @@ export default function DashboardPage() {
       ) : connection === 'degraded' ? (
         <div className="banner banner--warning" role="status">
           <FaTriangleExclamation aria-hidden="true" />
-          <span className="grow">Datos parciales: algunas consultas no respondieron. {error ?? ''}</span>
+          <span className="grow">
+            Datos parciales: algunas consultas no respondieron. {error ?? ''}
+          </span>
           <button type="button" className="btn btn-outline-secondary btn-sm" onClick={refresh}>
             Reintentar
           </button>
@@ -177,7 +176,7 @@ export default function DashboardPage() {
         <>
           <EngineStrip server={server} />
 
-          <div className="stat-grid">
+          <div className="readout-rail readout-rail--row" aria-label="Métricas del motor">
             <StatCard
               label="Sesiones activas"
               value={formatNumber(activeSessions)}
@@ -193,11 +192,17 @@ export default function DashboardPage() {
               icon={<FaLinkSlash aria-hidden="true" />}
               tone={blockedSessions > 0 ? 'danger' : 'success'}
               pulse={blockedSessions > 0}
-              hint={blockedSessions > 0 ? 'Requieren atención inmediata' : 'Sin contención detectada'}
+              hint={
+                blockedSessions > 0
+                  ? 'Requieren atención inmediata'
+                  : 'Sin contención detectada'
+              }
             />
             <StatCard
               label="CPU del motor"
-              value={cpuPercent === null || cpuPercent === undefined ? '—' : Math.round(cpuPercent)}
+              value={
+                cpuPercent === null || cpuPercent === undefined ? '—' : Math.round(cpuPercent)
+              }
               unit="%"
               icon={<FaMicrochip aria-hidden="true" />}
               tone="warning"
@@ -218,7 +223,7 @@ export default function DashboardPage() {
               }
             />
             <StatCard
-              label="Carga de E/S"
+              label="E/S lógica"
               value={formatCompact(totalLogicalReads)}
               unit="lecturas"
               icon={<FaDatabase aria-hidden="true" />}
@@ -227,32 +232,20 @@ export default function DashboardPage() {
             />
           </div>
 
-          <div className="vitals">
-            <Vital
-              label="Sesiones"
-              value={activeSessions}
-              data={history.map((point) => point.sessions)}
-              color="var(--primary)"
-            />
-            <Vital
-              label="Bloqueos"
-              value={blockedSessions}
-              data={history.map((point) => point.blocked)}
-              color="var(--danger)"
-            />
-            <Vital
-              label="CPU %"
-              value={cpuPercent === null || cpuPercent === undefined ? '—' : Math.round(cpuPercent)}
-              data={history.map((point) => point.cpu)}
-              color="var(--warning)"
-            />
-            <Vital
-              label="Jobs"
-              value={jobsUnavailable ? '—' : runningJobs}
-              data={history.map((point) => point.jobs)}
-              color="var(--info)"
-            />
-          </div>
+          <PulsePanel
+            history={history}
+            stats={stats}
+            connection={connection}
+            onOpenProcess={handleOpenFocus}
+          />
+
+          <AlertFeed
+            blockedCount={blockedSessions}
+            slowCount={slowCount}
+            failedJobs={failedJobs}
+            runningJobs={runningJobs}
+            cpuPercent={cpuPercent}
+          />
 
           <AgentJobsPanel
             rows={jobRows}

@@ -1,7 +1,7 @@
 import { REFRESH_OPTIONS } from '../../services/settings'
 
 /**
- * Selector de intervalo de auto-refresco (3 s / 5 s / 10 s / Pausa).
+ * Selector de intervalo de auto-refresco (3 s / 5 s / 10 s / pausa).
  */
 export default function RefreshControl({ value, onChange, disabled = false }) {
   return (

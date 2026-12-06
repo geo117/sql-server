@@ -1,15 +1,46 @@
-# Backend — SQL Server Monitor API
+# Backend — SQL Monitor API
 
-API REST de solo lectura (más un canal WebSocket) para monitorear SQL Server en
-tiempo real usando DMV. Construida con **FastAPI** y `pyodbc`.
+API REST (más un canal WebSocket) para monitorear SQL Server en tiempo real
+usando DMV. Construida con **FastAPI** y `pyodbc`. La configuración se valida al
+arrancar para que una combinación insegura no llegue a aceptar tráfico.
 
 ## Requisitos
 
 - Python 3.10+
 - El driver ODBC **ODBC Driver 17 for SQL Server** (o el que configures en `DB_DRIVER`).
 - Un login con permiso `VIEW SERVER STATE` (y `ALTER ANY CONNECTION` si vas a usar KILL).
-- Acceso de lectura a `msdb` para la vista de jobs del Agente (opcional: sin él
-  `/api/jobs` responde `available: false` y el resto del dashboard sigue igual).
+- Acceso de lectura a `msdb` para los jobs del Agente (opcional: sin él
+  `/api/jobs` responde `available: false` y el resto sigue funcionando).
+
+## Diagnóstico de conexión
+
+El script `check_connection.py` valida la conexión usando exactamente el
+`backend/.env`, sin imprimir la contraseña ni ejecutar acciones destructivas:
+
+```bash
+cd backend
+python check_connection.py
+python check_connection.py --timeout 8
+python check_connection.py --json
+```
+
+Comprueba, en este orden:
+
+1. Configuración válida de `config.py` (autenticación, CORS, límites).
+2. Driver ODBC instalado.
+3. TCP hasta `DB_SERVER:1433` (o el puerto indicado).
+4. Login ODBC y tiempo real de conexión.
+5. `SELECT` de metadatos, acceso a `sys.dm_exec_sessions`, permisos
+   `VIEW SERVER STATE` / `ALTER ANY CONNECTION` y lectura de `msdb.dbo.sysjobs`.
+
+Códigos de salida: `0` correcto, `1` configuración, `2` driver, `3` red,
+`4` autenticación, `5` permisos, `6` otra consulta.
+
+Si el script responde bien pero la SPA sigue mostrando «Sin conexión», el
+problema está entre el navegador y el API: revisa que el backend esté
+escuchando en el puerto esperado, que la URL de **Ajustes** sea la correcta y
+que `sessionStorage` no conserve una URL o API key antiguas. El botón
+**Restaurar valores por defecto** de Ajustes limpia esa configuración.
 
 ## Puesta en marcha
 
@@ -22,10 +53,11 @@ pip install -r requirements.txt
 copy .env.example .env            # Windows
 # edita .env con tus datos reales
 
-uvicorn main:app --reload --port 8000
+python main.py                    # http://127.0.0.1:8000
+# o: uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-Documentación interactiva: http://localhost:8000/docs
+Variables de entorno: ver `backend/.env.example` o la tabla del README raíz.
 
 ## Endpoints
 
@@ -35,34 +67,63 @@ Documentación interactiva: http://localhost:8000/docs
 | `GET` | `/api/active-processes` | Procesos de usuario activos (CPU, lecturas, duración, plan, SQL). |
 | `GET` | `/api/blocked-processes` | Bloqueos activos con el T-SQL del proceso bloqueador. |
 | `GET` | `/api/server-stats` | Resumen de CPU, sesiones, bloqueos e info del servidor. |
+| `GET` | `/api/history` | Muestras recientes del motor para las gráficas de tendencia. |
 | `GET` | `/api/jobs` | Todos los jobs del Agente con estado, bloqueo, BD y T-SQL en curso. |
-| `POST` | `/api/jobs/stop?name={job}` | Detiene un job (`msdb.dbo.sp_stop_job`) con rate limit. |
-| `POST` | `/api/kill-process/{spid}` | Termina una sesión (validado y con rate limit). |
+| `POST` | `/api/jobs/stop` | Detiene un job. Cuerpo `{"job_name": "...", "confirm": true}`. |
+| `POST` | `/api/kill-process/{spid}` | Termina una sesión. Cuerpo `{"confirm": true}`. |
 | `WS` | `/ws/monitor?interval=5` | Snapshot combinado en vivo. |
+
+La autenticación usa la cabecera `X-API-Key` cuando `API_KEY` está definida. El
+WebSocket no admite cabeceras personalizadas en el navegador, así que exige un
+primer mensaje `{"type":"auth","api_key":"..."}` (máximo 4 KB) antes de emitir
+snapshots. La API key nunca viaja en el query string.
+
+## Histórico y vista de análisis
+
+El backend mantiene una cola circular de muestras en memoria para que las
+gráficas de tendencia tengan datos desde el primer momento:
+
+| Variable | Por defecto | Uso |
+|---|---|---|
+| `HISTORY_ENABLED` | `yes` | Activa el muestreador en segundo plano. |
+| `HISTORY_INTERVAL_SECONDS` | `10` | Cada cuántos segundos consulta las DMV. |
+| `HISTORY_MAX_SAMPLES` | `120` | Muestras conservadas (20 min a 10 s). |
+| `SLOW_QUERY_MS` | `5000` | Umbral para marcar una muestra como lenta. |
+
+Cada muestra incluye sesiones, bloqueos, CPU, lecturas físicas, lecturas
+lógicas, escrituras, número de consultas lentas y un resumen del proceso que
+mejor explica la lectura (bloqueador, consulta lenta o mayor CPU). El
+muestreador comparte el semáforo `DB_MAX_CONCURRENCY` con las peticiones del
+frontend. Si la base de datos no responde, se registra un error como máximo una
+vez por minuto y el API sigue funcionando.
 
 ## Seguridad
 
-Este servicio expone información sensible (texto de consultas, usuarios, hosts) y
-una acción destructiva (`KILL`). Antes de exponerlo fuera de `localhost`:
-
-1. **Define `API_KEY`** en `.env`. Todas las rutas `/api` exigirán la cabecera
-   `X-API-Key`. Sin API key el servicio queda abierto.
-2. **Restringe `CORS_ORIGINS`** a los orígenes reales del frontend. Nunca `*`.
-3. **Usa `DB_ENCRYPT=yes`** en producción (requiere certificado de confianza) y un
-   login con los mínimos privilegios posibles.
+1. **Define `API_KEY`** antes de exponer el servicio fuera de `localhost`. En
+   `ENVIRONMENT=production` es obligatoria y el proceso no arranca sin ella.
+2. **Restringe `CORS_ORIGINS`** a los orígenes reales del frontend. `*` se
+   rechaza al arrancar.
+3. **Usa `DB_ENCRYPT=yes`** en producción y un login con los mínimos privilegios.
 4. **No subas `.env`** al repositorio (ya está en `.gitignore`).
 5. Pon el servicio detrás de HTTPS y, si es posible, de una red interna o VPN.
 
-Controles ya implementados en el código:
+Controles implementados en el código:
 
-- Validación estricta del SPID antes de ejecutar `KILL` (entero, positivo,
-  `>= KILL_MIN_USER_SPID`, verificado como `is_user_process`).
-- Rate limit de la acción `KILL` (`KILL_RATE_LIMIT_PER_MINUTE`).
-- El nombre del job viaja como **parámetro** a `sp_stop_job`, nunca interpolado en
-  el comando; además se valida longitud, caracteres de control, existencia del job
-  y hay rate limit propio (`STOP_JOB_RATE_LIMIT_PER_MINUTE`).
+- Validación estricta del SPID antes de `KILL` (entero, rango,
+  `is_user_process`, no es la sesión del monitor y login no protegido).
+- `KILL` y `sp_stop_job` exigen `confirm: true` en un cuerpo JSON. Además de
+  documentar la intención, el preflight CORS impide que un formulario de otro
+  origen dispare la acción.
+- Rate limit por cliente para lecturas y acciones; semáforo de concurrencia
+  (`DB_MAX_CONCURRENCY`) y timeouts de login (`DB_TIMEOUT`) y consulta
+  (`DB_QUERY_TIMEOUT`).
+- Recorte de SQL, planes y mensajes (`MAX_*_CHARS`) para evitar respuestas
+  gigantes y consumo de memoria.
 - Los errores internos se registran en el servidor y no se devuelven al cliente.
 - Comparación de API key en tiempo constante.
+- Cabeceras defensivas: `nosniff`, `DENY`, `no-referrer`, CSP cerrada en `/api`,
+  `Cache-Control: no-store`, `Permissions-Policy`.
+- `/docs` y `/openapi.json` se desactivan en producción salvo `EXPOSE_DOCS=true`.
 
 ## Jobs del Agente
 
@@ -73,14 +134,13 @@ del dashboard:
 |---|---|
 | `msdb.dbo.sysjobs` | `job_name`, `description`, `job_owner`, `is_enabled` |
 | `msdb.dbo.sysjobsteps` | `database_name`, `subsystem` y `script` del paso en curso (y `step_count`) |
-| `msdb.dbo.sysjobactivity` | `started_at`, `elapsed_seconds`, `step_id`/`step_name` (el estado se deduce de `start_execution_date` y `stop_execution_date`; esa tabla no tiene columna de estado) |
-| `msdb.dbo.sysjobhistory` | `last_run_at`, `last_run_duration_seconds`, `last_run_status`/`last_run_label`, `last_run_message` y el último paso fallido (`last_failed_step_id`, `last_failed_step_name`, `last_failed_at`, `last_failed_message`) |
+| `msdb.dbo.sysjobactivity` | `started_at`, `elapsed_seconds`, `step_id`/`step_name` |
+| `msdb.dbo.sysjobhistory` | `last_run_at`, `last_run_duration_seconds`, `last_run_status`/`last_run_label`, `last_run_message` y el último paso fallido |
 | `sys.dm_exec_*` | `session_id`, `blocking_session_id`, `wait_type`, `wait_time_ms` |
 
 El campo `script` es el código realmente ejecutado según el subsistema: en pasos
 `TSQL` prioriza el texto vivo de la sesión (`sys.dm_exec_sql_text`) y en
-`CmdExec`, `PowerShell`, `SSIS` o replicación usa el comando del paso, porque la
-sesión del Agente solo expone su propio envoltorio T-SQL.
+`CmdExec`, `PowerShell`, `SSIS` o replicación usa el comando del paso.
 
 El dashboard colorea así:
 

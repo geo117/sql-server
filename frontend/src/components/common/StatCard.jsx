@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 
 /**
- * Tarjeta de métrica. El valor parpadea suavemente cuando cambia,
- * de modo que el operador percibe que los datos están vivos.
+ * Lectura de una métrica del motor.
+ *
+ * Es una celda de instrumento, no una tarjeta decorativa: icono, etiqueta,
+ * valor y una línea de contexto. El valor destella cuando cambia para que el
+ * operador perciba la actualización sin tener que mirar el reloj.
  */
 export default function StatCard({
   label,
@@ -33,22 +36,22 @@ export default function StatCard({
 
   return (
     <article className={classes.join(' ')} data-tone={tone}>
-      <div className="stat-card__top">
+      <span className="stat-card__icon" aria-hidden="true">
+        {icon}
+      </span>
+
+      <div className="stat-card__body">
         <span className="stat-card__label">{label}</span>
-        {icon ? (
-          <span className="stat-card__icon" aria-hidden="true">
-            {icon}
-          </span>
-        ) : null}
+        {hint ? <span className="stat-card__hint">{hint}</span> : null}
       </div>
 
-      <div className="stat-card__value">
-        <span className="stat-card__number">{value}</span>
+      <span className="stat-card__value">
+        {value}
         {unit ? <span className="stat-card__unit">{unit}</span> : null}
-      </div>
+      </span>
 
       {meter !== null ? (
-        <div
+        <span
           className="stat-card__meter"
           role="meter"
           aria-valuemin={0}
@@ -57,10 +60,8 @@ export default function StatCard({
           aria-label={label}
         >
           <span style={{ width: `${Math.round(Math.min(Math.max(meter, 0), 1) * 100)}%` }} />
-        </div>
+        </span>
       ) : null}
-
-      {hint ? <p className="stat-card__hint">{hint}</p> : null}
     </article>
   )
 }
