@@ -8,9 +8,8 @@ import {
   FaTriangleExclamation,
 } from 'react-icons/fa6'
 
-import ActiveProcessesTable from '../components/dashboard/ActiveProcessesTable'
-import AgentJobsPanel from '../components/dashboard/AgentJobsPanel'
 import AlertFeed from '../components/dashboard/AlertFeed'
+import DashboardWorkbench from '../components/dashboard/DashboardWorkbench'
 import EngineStrip from '../components/dashboard/EngineStrip'
 import JobDetailModal from '../components/dashboard/JobDetailModal'
 import ProcessDetailModal from '../components/dashboard/ProcessDetailModal'
@@ -247,21 +246,18 @@ export default function DashboardPage() {
             cpuPercent={cpuPercent}
           />
 
-          <AgentJobsPanel
-            rows={jobRows}
-            available={!jobsUnavailable}
-            detail={jobs?.detail ?? null}
-            onViewScript={handleViewJobScript}
-            onStop={handleStopJob}
-            stoppingJob={stoppingJob}
-          />
-
-          <ActiveProcessesTable
-            rows={activeProcesses}
+          <DashboardWorkbench
+            activeProcesses={activeProcesses}
             slowQueryMs={slowQueryMs}
-            onView={handleView}
-            onKill={handleKill}
+            onViewProcess={handleView}
+            onKillProcess={handleKill}
             killingSpid={killingSpid}
+            jobRows={jobRows}
+            jobsAvailable={!jobsUnavailable}
+            jobsDetail={jobs?.detail ?? null}
+            onViewJobScript={handleViewJobScript}
+            onStopJob={handleStopJob}
+            stoppingJob={stoppingJob}
           />
         </>
       )}

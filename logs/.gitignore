@@ -1,0 +1,3 @@
+# Los registros contienen SQL, usuarios y nombres de bases de datos.
+# No se versionan; se crean y escriben en tiempo de ejecución.
+*.txt

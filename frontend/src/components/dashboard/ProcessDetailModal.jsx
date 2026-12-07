@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Button from 'react-bootstrap/Button'
 import Modal from 'react-bootstrap/Modal'
 import { FaCopy, FaSkull, FaTerminal, FaXmark } from 'react-icons/fa6'
 
+import { getProcessPlan } from '../../services/api'
 import { formatMs, formatNumber } from '../../utils/format'
 import { escapeHtml } from '../../utils/escape'
 import { toastInfo } from '../../utils/alerts'
@@ -19,11 +20,50 @@ function DetailCell({ label, value }) {
 
 export default function ProcessDetailModal({ show, onHide, process, onKill, killing = false }) {
   const [copied, setCopied] = useState(false)
+  const [planResult, setPlanResult] = useState({
+    spid: null,
+    plan: '',
+    error: null,
+    done: false,
+  })
+
+  const planSpid = process?.spid ?? null
+  const inlinePlan = process?.queryPlan ? String(process.queryPlan).trim() : ''
+  const fetched = planResult.spid === planSpid ? planResult : null
+  const plan = inlinePlan || fetched?.plan || ''
+  const planError = fetched?.error ?? null
+  const planPending = Boolean(show && planSpid && !inlinePlan && !fetched?.done)
+
+  useEffect(() => {
+    if (!show || !planSpid || inlinePlan) return undefined
+
+    const controller = new AbortController()
+    getProcessPlan(planSpid, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return
+        setPlanResult({
+          spid: planSpid,
+          plan: result?.query_plan ? String(result.query_plan).trim() : '',
+          error: null,
+          done: true,
+        })
+      })
+      .catch((failure) => {
+        if (controller.signal.aborted) return
+        setPlanResult({
+          spid: planSpid,
+          plan: '',
+          error: failure?.message ?? 'No se pudo obtener el plan de ejecución.',
+          done: true,
+        })
+      })
+
+    return () => controller.abort()
+  }, [show, planSpid, inlinePlan])
 
   if (!process) return null
 
   const sqlText = (process.sqlText ?? '').trim()
-  const plan = process.queryPlan ? String(process.queryPlan).trim() : ''
 
   const handleCopy = async () => {
     if (!sqlText) return
@@ -109,12 +149,21 @@ export default function ProcessDetailModal({ show, onHide, process, onKill, kill
           </p>
         )}
 
-        {plan ? (
-          <>
-            <p className="section-label">Plan de ejecución (XML)</p>
-            <div className="code-block">{plan}</div>
-          </>
-        ) : null}
+        <p className="section-label">Plan de ejecución (XML)</p>
+        {planPending ? (
+          <p className="panel__subtitle">Consultando el plan de ejecución bajo demanda…</p>
+        ) : plan ? (
+          <div className="code-block">{plan}</div>
+        ) : planError ? (
+          <p className="panel__subtitle">
+            No se pudo cargar el plan: {planError}
+          </p>
+        ) : (
+          <p className="panel__subtitle">
+            No hay plan disponible para esta sesión. Puede haber terminado o no tener
+            una consulta activa con plan.
+          </p>
+        )}
       </Modal.Body>
 
       <Modal.Footer>

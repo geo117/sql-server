@@ -1780,7 +1780,7 @@ a {
 
 .line-chart__tooltip {
   position: absolute;
-  top: 0;
+  top: 6px;
   z-index: 3;
   display: flex;
   flex-direction: column;
@@ -1794,7 +1794,11 @@ a {
   font-family: var(--font-mono);
   font-size: 0.5625rem;
   pointer-events: none;
-  transform: translateX(-50%);
+  transform: translateX(12px);
+}
+
+.line-chart__tooltip.is-left {
+  transform: translateX(calc(-100% - 12px));
 }
 
 .line-chart__tooltip-time {
@@ -2141,6 +2145,73 @@ a {
   font-size: 0.75rem;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+   12b. Espacio de trabajo con pestañas
+   -------------------------------------------------------------------------- */
+.workbench {
+  display: flex;
+  flex-direction: column;
+}
+
+.workbench__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+}
+
+.workbench__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: -1px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.workbench__tab:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.workbench__tab.is-active {
+  border-color: var(--border);
+  border-bottom-color: var(--surface);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.workbench__tab:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: -2px;
+}
+
+.workbench__tab .count-chip {
+  padding: 1px 7px;
+  font-size: 0.625rem;
+}
+
+.workbench__panel {
+  min-width: 0;
+}
+
+.workbench__panel > .panel {
+  border-top: 0;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
 }
 
 /* --------------------------------------------------------------------------

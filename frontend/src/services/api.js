@@ -121,6 +121,15 @@ export function getHistory(signal) {
   return request('/api/history', { signal })
 }
 
+/** Plan de ejecución bajo demanda para una sesión activa. */
+export function getProcessPlan(spid, signal) {
+  const normalized = Number.parseInt(spid, 10)
+  if (!Number.isInteger(normalized) || normalized <= 0) {
+    return Promise.reject(new ApiError('SPID inválido.', { status: 0 }))
+  }
+  return request(`/api/process-plan/${normalized}`, { signal, timeoutMs: 15000 })
+}
+
 /**
  * Ejecuta las lecturas en paralelo. Nunca rechaza: informa qué respondió.
  */

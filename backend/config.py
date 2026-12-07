@@ -15,11 +15,14 @@ Principios:
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
 load_dotenv()
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 class ConfigurationError(RuntimeError):
@@ -175,6 +178,21 @@ HISTORY_MAX_SAMPLES = _env_int(
 # este valor para que la vista de análisis tenga datos desde el primer momento.
 SLOW_QUERY_MS = _env_int("SLOW_QUERY_MS", 5000, minimum=100, maximum=600000)
 
+# Registro en archivos de texto de bloqueos y lentitudes. Los archivos se
+# escriben solo cuando aparece un incidente nuevo (no en cada muestreo).
+EVENT_LOG_ENABLED = _env_bool("EVENT_LOG_ENABLED", True)
+_event_log_dir = os.getenv("EVENT_LOG_DIR", "").strip()
+EVENT_LOG_DIR = (
+    Path(_event_log_dir).expanduser()
+    if _event_log_dir
+    else PROJECT_ROOT / "logs"
+)
+if not EVENT_LOG_DIR.is_absolute():
+    EVENT_LOG_DIR = PROJECT_ROOT / EVENT_LOG_DIR
+EVENT_LOG_QUERY_MAX_CHARS = _env_int(
+    "EVENT_LOG_QUERY_MAX_CHARS", 2000, minimum=100, maximum=100000
+)
+
 # Recorte de campos de texto libre. Evita que una consulta o un plan gigantesco
 # se convierta en una respuesta de decenas de megabytes.
 MAX_SQL_CHARS = _env_int("MAX_SQL_CHARS", 20000, minimum=512, maximum=200000)
@@ -213,5 +231,8 @@ def describe() -> dict[str, object]:
             f"cada {HISTORY_INTERVAL_SECONDS}s, {HISTORY_MAX_SAMPLES} muestras"
             if HISTORY_ENABLED
             else "desactivado"
+        ),
+        "event_log": (
+            f"activo en {EVENT_LOG_DIR}" if EVENT_LOG_ENABLED else "desactivado"
         ),
     }

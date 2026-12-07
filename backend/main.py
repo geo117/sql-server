@@ -47,6 +47,8 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
 import config
+import event_log
+import sql_queries as queries
 from database import fetch_all, get_db_connection
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -69,7 +71,7 @@ if config.IS_PRODUCTION and config.DB_ENCRYPT.strip().lower() not in {"yes", "tr
 async def lifespan(_app: FastAPI):
     """Arranca el muestreador del histórico y lo cancela al apagar."""
     task: asyncio.Task[None] | None = None
-    if config.HISTORY_ENABLED:
+    if config.HISTORY_ENABLED or config.EVENT_LOG_ENABLED:
         task = asyncio.create_task(_history_loop())
     try:
         yield
@@ -244,6 +246,27 @@ def _handle_db_error(endpoint: str, exc: Exception) -> HTTPException:
     return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=message)
 
 
+def _run_read_query(
+    sql: str,
+    endpoint: str,
+    params: tuple[Any, ...] = (),
+) -> list[dict[str, Any]]:
+    """Ejecuta una consulta de diagnostico con los mismos límites del API."""
+    try:
+        with _db_guard():
+            with closing(get_db_connection()) as conn:
+                with conn.cursor() as cursor:
+                    if params:
+                        cursor.execute(sql, params)
+                    else:
+                        cursor.execute(sql)
+                    return fetch_all(cursor)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise _handle_db_error(endpoint, exc) from exc
+
+
 def _to_int(value: Any) -> int | None:
     """Convierte a entero los valores que pyodbc entrega como Decimal/str/None."""
     if value is None:
@@ -378,6 +401,11 @@ SELECT
     s.program_name,
     r.status,
     r.command,
+    r.wait_type,
+    r.wait_time,
+    r.granted_query_memory * 8 / 1024 AS memory_mb,
+    r.percent_complete,
+    r.start_time,
     r.cpu_time,
     r.total_elapsed_time AS elapsed_time_ms,
     r.reads,
@@ -389,12 +417,10 @@ SELECT
         ((CASE r.statement_end_offset
             WHEN -1 THEN DATALENGTH(st.text)
             ELSE r.statement_end_offset
-         END - r.statement_start_offset)/2) + 1) AS statement_text,
-    qp.query_plan
+         END - r.statement_start_offset)/2) + 1) AS statement_text
 FROM sys.dm_exec_requests r
 INNER JOIN sys.dm_exec_sessions s ON r.session_id = s.session_id
 CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) st
-OUTER APPLY sys.dm_exec_query_plan(r.plan_handle) qp
 WHERE s.is_user_process = 1
   AND r.session_id <> @@SPID
 ORDER BY r.cpu_time DESC;
@@ -407,12 +433,20 @@ SELECT
     r.blocking_session_id AS BlockingSpid,
     r.wait_type,
     r.wait_time AS WaitTime_ms,
+    r.wait_resource,
+    r.status AS WaitingSessionStatus,
+    s_wait.login_name AS WaitingUser,
+    s_wait.host_name AS WaitingHost,
+    s_wait.program_name AS WaitingProgram,
     s_block.login_name AS BlockingUser,
     s_block.host_name AS BlockingHost,
     s_block.program_name AS BlockingProgram,
     s_block.status AS BlockingSessionStatus,
-    COALESCE(st_block_req.text, st_block_conn.text, 'No T-SQL text available') AS BlockingQuery
+    COALESCE(st_block_req.text, st_block_conn.text, 'No T-SQL text available') AS BlockingQuery,
+    COALESCE(st_wait.text, 'No T-SQL text available') AS WaitingQuery
 FROM sys.dm_exec_requests r
+INNER JOIN sys.dm_exec_sessions s_wait
+    ON r.session_id = s_wait.session_id
 INNER JOIN sys.dm_exec_sessions s_block
     ON r.blocking_session_id = s_block.session_id
 LEFT JOIN sys.dm_exec_requests r_block
@@ -421,6 +455,7 @@ LEFT JOIN sys.dm_exec_connections c_block
     ON s_block.session_id = c_block.session_id
 OUTER APPLY sys.dm_exec_sql_text(r_block.sql_handle) st_block_req
 OUTER APPLY sys.dm_exec_sql_text(c_block.most_recent_sql_handle) st_block_conn
+OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) st_wait
 WHERE r.blocking_session_id <> 0;
 """
 
@@ -662,6 +697,39 @@ def active_processes(request: Request) -> dict[str, Any]:
         raise _handle_db_error("active-processes", exc) from exc
 
 
+@app.get(
+    "/api/process-plan/{spid}",
+    tags=["monitoreo"],
+    dependencies=[Depends(require_api_key)],
+)
+def process_plan(spid: str, request: Request) -> dict[str, Any]:
+    """Devuelve el plan de ejecución de una sesión concreta.
+
+    Se consulta bajo demanda al abrir la ficha: incluir los planes XML en la
+    lista de procesos activos hacía que esa consulta superara el timeout en
+    servidores con muchas sesiones.
+    """
+    _enforce_read_rate_limit(request)
+    if not spid.isdigit() or len(spid) > 7:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El SPID debe ser un numero entero positivo.",
+        )
+    spid_int = int(spid)
+    rows = _run_read_query(
+        queries.PROCESS_PLAN_SQL,
+        "process-plan",
+        params=(spid_int,),
+    )
+    plan = rows[0].get("query_plan") if rows else None
+    return {
+        "spid": spid_int,
+        "query_plan": plan,
+        "available": plan is not None,
+        "timestamp": time.time(),
+    }
+
+
 @app.get("/api/blocked-processes", tags=["monitoreo"], dependencies=[Depends(require_api_key)])
 def blocked_processes(request: Request) -> dict[str, Any]:
     """Sesiones bloqueadas y el texto del proceso bloqueador."""
@@ -782,6 +850,183 @@ def agent_jobs(request: Request) -> dict[str, Any]:
         }
     except Exception as exc:  # noqa: BLE001
         raise _handle_db_error("jobs", exc) from exc
+
+
+@app.get(
+    "/api/bloqueos/arbol",
+    tags=["analisis"],
+    dependencies=[Depends(require_api_key)],
+)
+def blocking_tree(request: Request) -> dict[str, Any]:
+    """Árbol recursivo de bloqueos: raíz -> sesiones bloqueadas en cascada."""
+    _enforce_read_rate_limit(request)
+    rows = _run_read_query(queries.BLOCKING_TREE_SQL, "bloqueos-arbol")
+    return {"count": len(rows), "data": rows, "timestamp": time.time()}
+
+
+@app.get(
+    "/api/top-sql/cpu",
+    tags=["analisis"],
+    dependencies=[Depends(require_api_key)],
+)
+def top_sql_cpu(request: Request) -> dict[str, Any]:
+    """Consultas con más CPU acumulada y su coste medio por ejecución."""
+    _enforce_read_rate_limit(request)
+    rows = _run_read_query(queries.TOP_SQL_CPU_SQL, "top-sql-cpu")
+    return {"count": len(rows), "data": rows, "timestamp": time.time()}
+
+
+@app.get(
+    "/api/top-sql/lecturas",
+    tags=["analisis"],
+    dependencies=[Depends(require_api_key)],
+)
+def top_sql_reads(request: Request) -> dict[str, Any]:
+    """Consultas con más lecturas lógicas: candidatas a problema de E/S."""
+    _enforce_read_rate_limit(request)
+    rows = _run_read_query(queries.TOP_SQL_READS_SQL, "top-sql-lecturas")
+    return {"count": len(rows), "data": rows, "timestamp": time.time()}
+
+
+@app.get(
+    "/api/top-sql/frecuencia",
+    tags=["analisis"],
+    dependencies=[Depends(require_api_key)],
+)
+def top_sql_frequency(request: Request) -> dict[str, Any]:
+    """Consultas que más veces se ejecutan aunque cada una sea barata."""
+    _enforce_read_rate_limit(request)
+    rows = _run_read_query(queries.TOP_SQL_FREQUENCY_SQL, "top-sql-frecuencia")
+    return {"count": len(rows), "data": rows, "timestamp": time.time()}
+
+
+@app.get(
+    "/api/waits",
+    tags=["analisis"],
+    dependencies=[Depends(require_api_key)],
+)
+def wait_stats(request: Request) -> dict[str, Any]:
+    """Wait types relevantes, sin esperas de fondo del sistema."""
+    _enforce_read_rate_limit(request)
+    rows = _run_read_query(queries.WAIT_STATS_SQL, "waits")
+    return {"count": len(rows), "data": rows, "timestamp": time.time()}
+
+
+@app.get(
+    "/api/jobs/activos",
+    tags=["analisis"],
+    dependencies=[Depends(require_api_key)],
+)
+def active_agent_jobs(request: Request) -> dict[str, Any]:
+    """Jobs del Agente que están ejecutándose en este momento."""
+    _enforce_read_rate_limit(request)
+    rows = _run_read_query(queries.ACTIVE_AGENT_JOBS_SQL, "jobs-activos")
+    return {"count": len(rows), "data": rows, "timestamp": time.time()}
+
+
+@app.get(
+    "/api/jobs/historial",
+    tags=["analisis"],
+    dependencies=[Depends(require_api_key)],
+)
+def job_history(request: Request) -> dict[str, Any]:
+    """Últimas 50 ejecuciones de jobs con su resultado."""
+    _enforce_read_rate_limit(request)
+    rows = _run_read_query(queries.JOB_HISTORY_SQL, "jobs-historial")
+    return {"count": len(rows), "data": rows, "timestamp": time.time()}
+
+
+@app.get(
+    "/api/top-sp",
+    tags=["analisis"],
+    dependencies=[Depends(require_api_key)],
+)
+def top_procedures(request: Request) -> dict[str, Any]:
+    """Stored Procedures con más CPU acumulada en la caché de planes."""
+    _enforce_read_rate_limit(request)
+    rows = _run_read_query(queries.TOP_PROCEDURES_SQL, "top-sp")
+    return {"count": len(rows), "data": rows, "timestamp": time.time()}
+
+
+@app.get(
+    "/api/tablas/acceso",
+    tags=["analisis"],
+    dependencies=[Depends(require_api_key)],
+)
+def table_io(request: Request) -> dict[str, Any]:
+    """Tablas con más lecturas y escrituras acumuladas desde el arranque."""
+    _enforce_read_rate_limit(request)
+    rows = _run_read_query(queries.TABLE_IO_SQL, "tablas-acceso")
+    return {"count": len(rows), "data": rows, "timestamp": time.time()}
+
+
+@app.get(
+    "/api/indices/faltantes",
+    tags=["analisis"],
+    dependencies=[Depends(require_api_key)],
+)
+def missing_indexes(request: Request) -> dict[str, Any]:
+    """Índices sugeridos por el optimizador, ordenados por impacto.
+
+    Consulta costosa: el cliente debe espaciarla (por ejemplo, cada 5 minutos).
+    """
+    _enforce_read_rate_limit(request)
+    rows = _run_read_query(queries.MISSING_INDEXES_SQL, "indices-faltantes")
+    return {"count": len(rows), "data": rows, "timestamp": time.time()}
+
+
+@app.get(
+    "/api/indices/fragmentacion",
+    tags=["analisis"],
+    dependencies=[Depends(require_api_key)],
+)
+def index_fragmentation(
+    request: Request,
+    table: str | None = None,
+) -> dict[str, Any]:
+    """Fragmentación de los índices de una tabla concreta.
+
+    Se exige `?table=esquema.tabla` porque recorrer toda la base con
+    `dm_db_index_physical_stats` puede tardar minutos en servidores grandes.
+    """
+    _enforce_read_rate_limit(request)
+    table_name = (table or "").strip()
+    if not table_name:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Indica la tabla con ?table=esquema.tabla. Revisar todas las "
+                "tablas a la vez puede bloquear el servidor."
+            ),
+        )
+    if len(table_name) > 300 or any(ord(char) < 32 for char in table_name):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El nombre de la tabla no es válido.",
+        )
+
+    exists = _run_read_query(
+        "SELECT OBJECT_ID(?) AS object_id",
+        "indices-fragmentacion",
+        params=(table_name,),
+    )
+    if not exists or exists[0].get("object_id") is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="La tabla indicada no existe en la base actual.",
+        )
+
+    rows = _run_read_query(
+        queries.INDEX_FRAGMENTATION_TABLE_SQL,
+        "indices-fragmentacion",
+        params=(table_name,),
+    )
+    return {
+        "count": len(rows),
+        "table": table_name,
+        "data": rows,
+        "timestamp": time.time(),
+    }
 
 
 @app.post(
@@ -1156,22 +1401,26 @@ def _build_history_sample(snapshot: dict[str, Any]) -> dict[str, Any]:
 
 
 def _history_capture() -> dict[str, Any]:
-    return _build_history_sample(_snapshot())
+    snapshot = _snapshot()
+    event_log.record_snapshot(snapshot)
+    return _build_history_sample(snapshot)
 
 
 async def _history_loop() -> None:
-    """Muestrea el motor en segundo plano para alimentar la vista de análisis."""
+    """Muestrea el motor para el histórico y el registro de eventos."""
     logger.info(
-        "Histórico activo: una muestra cada %ss, hasta %s muestras.",
+        "Muestreador activo: cada %ss (historico=%s, eventos=%s).",
         config.HISTORY_INTERVAL_SECONDS,
-        config.HISTORY_MAX_SAMPLES,
+        "si" if config.HISTORY_ENABLED else "no",
+        "si" if config.EVENT_LOG_ENABLED else "no",
     )
     last_error = 0.0
     while True:
         try:
             sample = await asyncio.to_thread(_history_capture)
-            with _HISTORY_LOCK:
-                _HISTORY.append(sample)
+            if config.HISTORY_ENABLED:
+                with _HISTORY_LOCK:
+                    _HISTORY.append(sample)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001

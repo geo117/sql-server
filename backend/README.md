@@ -64,7 +64,8 @@ Variables de entorno: ver `backend/.env.example` o la tabla del README raíz.
 | Método | Ruta | Descripción |
 |---|---|---|
 | `GET` | `/api/health` | Estado del API y de la conexión a la base de datos. |
-| `GET` | `/api/active-processes` | Procesos de usuario activos (CPU, lecturas, duración, plan, SQL). |
+| `GET` | `/api/active-processes` | Procesos de usuario activos (CPU, lecturas, duración, SQL). |
+| `GET` | `/api/process-plan/{spid}` | Plan de ejecución bajo demanda de una sesión. |
 | `GET` | `/api/blocked-processes` | Bloqueos activos con el T-SQL del proceso bloqueador. |
 | `GET` | `/api/server-stats` | Resumen de CPU, sesiones, bloqueos e info del servidor. |
 | `GET` | `/api/history` | Muestras recientes del motor para las gráficas de tendencia. |
@@ -72,6 +73,29 @@ Variables de entorno: ver `backend/.env.example` o la tabla del README raíz.
 | `POST` | `/api/jobs/stop` | Detiene un job. Cuerpo `{"job_name": "...", "confirm": true}`. |
 | `POST` | `/api/kill-process/{spid}` | Termina una sesión. Cuerpo `{"confirm": true}`. |
 | `WS` | `/ws/monitor?interval=5` | Snapshot combinado en vivo. |
+
+### Consultas de diagnóstico
+
+El catálogo `sql_queries.py` añade consultas recomendadas para localizar la causa de la lentitud. Todas usan `_db_guard`, timeout de consulta y rate limit:
+
+| Ruta | Consulta |
+|---|---|
+| `GET /api/bloqueos/arbol` | Árbol recursivo de bloqueos (CTE). |
+| `GET /api/top-sql/cpu` | Top SQL por CPU y media por ejecución. |
+| `GET /api/top-sql/lecturas` | Top SQL por lecturas lógicas. |
+| `GET /api/top-sql/frecuencia` | Top SQL por frecuencia. |
+| `GET /api/waits` | Wait types sin ruido de sistema, con porcentaje. |
+| `GET /api/jobs/activos` | Jobs ejecutándose ahora. |
+| `GET /api/jobs/historial` | Últimas 50 ejecuciones de jobs. |
+| `GET /api/top-sp` | Stored Procedures por CPU. |
+| `GET /api/tablas/acceso` | Tablas con más lecturas/escrituras. |
+| `GET /api/indices/faltantes` | Índices faltantes con script sugerido. |
+| `GET /api/indices/fragmentacion?table=esquema.tabla` | Fragmentación de una tabla concreta. |
+
+`dm_db_index_physical_stats` recorriendo toda la base puede tardar minutos en
+servidores grandes, por eso el endpoint de fragmentación exige una tabla.
+`dm_db_missing_index_*` también es costosa: consulta esos endpoints con baja
+frecuencia y revisa los scripts antes de aplicarlos en producción.
 
 La autenticación usa la cabecera `X-API-Key` cuando `API_KEY` está definida. El
 WebSocket no admite cabeceras personalizadas en el navegador, así que exige un
@@ -96,6 +120,27 @@ mejor explica la lectura (bloqueador, consulta lenta o mayor CPU). El
 muestreador comparte el semáforo `DB_MAX_CONCURRENCY` con las peticiones del
 frontend. Si la base de datos no responde, se registra un error como máximo una
 vez por minuto y el API sigue funcionando.
+
+## Registro de bloqueos y lentitudes
+
+El mismo muestreador escribe dos archivos en `../logs/` (configurable):
+
+| Archivo | Formato |
+|---|---|
+| `bloqueos.txt` | `FECHA HORA | SPID | BD | QUERY | USUARIO | BLOQUEADO_SPID | ESPERA_MS` |
+| `lentitudes.txt` | `FECHA HORA | SPID | BD | QUERY | USUARIO | DURACION_MS` |
+
+Se registra solo el inicio de cada episodio: si el bloqueo o la lentitud
+persiste, no se duplica la línea; si desaparece y vuelve, se registra de nuevo.
+Las consultas se guardan en una sola línea y se recortan a
+`EVENT_LOG_QUERY_MAX_CHARS`. Los `.txt` están excluidos de Git.
+
+| Variable | Por defecto | Uso |
+|---|---|---|
+| `EVENT_LOG_ENABLED` | `yes` | Activa el registro en archivos. |
+| `EVENT_LOG_DIR` | `<raíz>/logs` | Directorio de los dos `.txt`; una ruta relativa se resuelve contra la raíz. |
+| `EVENT_LOG_QUERY_MAX_CHARS` | `2000` | Recorte del SQL guardado. |
+| `SLOW_QUERY_MS` | `5000` | Umbral para `lentitudes.txt`. |
 
 ## Seguridad
 

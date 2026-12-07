@@ -17,6 +17,7 @@ sql-server/
 │   ├── main.py                  Endpoints, seguridad y WebSocket
 │   ├── config.py                Configuración validada al arrancar
 │   ├── database.py              Conexión ODBC, timeouts y serialización
+│   ├── sql_queries.py           Catálogo de consultas de diagnóstico
 │   ├── check_connection.py      Diagnóstico de conexión con el .env
 │   ├── requirements.txt
 │   └── .env.example
@@ -34,6 +35,10 @@ sql-server/
 │   │   └── utils/               Formato, procesos, escape y alertas
 │   └── vite.config.js
 ├── especificaciones_del_proyecto_y_prompt_de_construcci_n.md
+├── logs/
+│   ├── bloqueos.txt              Registro de episodios de bloqueo
+│   ├── lentitudes.txt            Registro de consultas lentas
+│   └── LEEME.md                  Formato y variables
 └── README.md
 ```
 
@@ -135,7 +140,8 @@ se guarda en `sessionStorage` y se borra al cerrar la pestaña.
 | Método | Ruta | Descripción |
 |---|---|---|
 | `GET` | `/api/health` | Estado del API y de la conexión a la base de datos. |
-| `GET` | `/api/active-processes` | Procesos de usuario activos (CPU, lecturas, duración, T-SQL y plan). |
+| `GET` | `/api/active-processes` | Procesos de usuario activos (CPU, lecturas, duración y T-SQL). |
+| `GET` | `/api/process-plan/{spid}` | Plan de ejecución bajo demanda para una sesión. |
 | `GET` | `/api/blocked-processes` | Bloqueos activos con usuario, host y T-SQL del bloqueador. |
 | `GET` | `/api/server-stats` | Sesiones, bloqueos, CPU, E/S e información de la instancia. |
 | `GET` | `/api/history` | Muestras recientes del motor para las gráficas de tendencia. |
@@ -143,6 +149,29 @@ se guarda en `sessionStorage` y se borra al cerrar la pestaña.
 | `POST` | `/api/jobs/stop` | Detiene un job. Cuerpo: `{"job_name": "...", "confirm": true}`. |
 | `POST` | `/api/kill-process/{spid}` | Termina una sesión. Cuerpo: `{"confirm": true}`. |
 | `WS` | `/ws/monitor?interval=5` | Snapshot combinado. La API key se envía en el primer mensaje: `{"type":"auth","api_key":"..."}`. |
+
+### Consultas de diagnóstico
+
+Estas rutas ejecutan las consultas del catálogo [backend/sql_queries.py](backend/sql_queries.py) y respetan API key, rate limit, timeout y concurrencia:
+
+| Método | Ruta | Uso |
+|---|---|---|
+| `GET` | `/api/bloqueos/arbol` | Árbol recursivo de bloqueos en cascada. |
+| `GET` | `/api/top-sql/cpu` | Consultas con más CPU acumulada y media por ejecución. |
+| `GET` | `/api/top-sql/lecturas` | Consultas con más lecturas lógicas. |
+| `GET` | `/api/top-sql/frecuencia` | Consultas que más se ejecutan. |
+| `GET` | `/api/waits` | Wait types relevantes con porcentaje y espera de recurso/CPU. |
+| `GET` | `/api/jobs/activos` | Jobs del Agente ejecutándose ahora. |
+| `GET` | `/api/jobs/historial` | Últimas 50 ejecuciones de jobs. |
+| `GET` | `/api/top-sp` | Stored Procedures con más CPU. |
+| `GET` | `/api/tablas/acceso` | Tablas con más lecturas/escrituras. |
+| `GET` | `/api/indices/faltantes` | Índices sugeridos por el optimizador, con script. |
+| `GET` | `/api/indices/fragmentacion?table=esquema.tabla` | Fragmentación de una tabla concreta. |
+
+La fragmentación exige `?table=` porque recorrer toda la base puede tardar
+demasiado en servidores grandes. Las consultas de índices son las más costosas:
+espácialas (por ejemplo, cada 5 minutos) y revisa los scripts de
+`CREATE INDEX` antes de ejecutarlos.
 
 Los endpoints que consultan SQL Server son síncronos (`def`), de modo que
 FastAPI los ejecuta en su pool de hilos y no bloquea el bucle de eventos. Un
@@ -192,6 +221,17 @@ semáforo limita cuántas consultas simultáneas llegan al motor.
 - Umbrales de consulta lenta, advertencia de espera y espera crítica.
 - Auto-refresco configurable: 3 s, 5 s, 10 s o pausa.
 - Restauración de valores por defecto y recordatorios de seguridad.
+
+## Registros operativos
+
+El backend escribe dos archivos de texto en `logs/`:
+
+| Archivo | Contenido |
+|---|---|
+| `logs/bloqueos.txt` | Inicio de cada episodio de bloqueo: fecha/hora, SPID bloqueador, BD, consulta, usuario, SPID bloqueado y espera. |
+| `logs/lentitudes.txt` | Inicio de cada consulta que supera `SLOW_QUERY_MS`: fecha/hora, SPID, BD, consulta, usuario y duración. |
+
+Se escribe una línea al **inicio** del episodio; no se repite en cada muestreo mientras el bloqueo o la lentitud persiste. Los archivos se excluyen de Git porque pueden contener SQL y usuarios. Se controlan con `EVENT_LOG_ENABLED`, `EVENT_LOG_DIR` y `EVENT_LOG_QUERY_MAX_CHARS`.
 
 ## Seguridad
 

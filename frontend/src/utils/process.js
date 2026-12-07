@@ -74,10 +74,10 @@ export function describeWaiter(item) {
   return {
     role: 'Proceso bloqueado',
     spid: toNumber(item.WaitingSpid),
-    user: '—',
-    host: '—',
-    program: '—',
-    status: 'suspended',
+    user: item.WaitingUser ?? '—',
+    host: item.WaitingHost ?? '—',
+    program: item.WaitingProgram ?? '—',
+    status: item.WaitingSessionStatus ?? 'suspended',
     command: null,
     cpuMs: null,
     elapsedMs: toNumber(item.WaitTime_ms),
@@ -88,7 +88,7 @@ export function describeWaiter(item) {
     database: item.DBName ?? null,
     waitType: item.wait_type ?? null,
     waitMs: toNumber(item.WaitTime_ms),
-    sqlText: '',
+    sqlText: item.WaitingQuery ?? '',
     queryPlan: null,
   }
 }

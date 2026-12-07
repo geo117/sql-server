@@ -88,6 +88,14 @@ export default function BlockingChain({ item, thresholds, onView, onKill, killin
         <div className="chain-node__spid">SPID {waiter.spid}</div>
         <dl className="chain-node__meta">
           <div className="chain-meta-row">
+            <dt>Usuario</dt>
+            <dd title={waiter.user}>{waiter.user}</dd>
+          </div>
+          <div className="chain-meta-row">
+            <dt>Host</dt>
+            <dd title={waiter.host}>{waiter.host}</dd>
+          </div>
+          <div className="chain-meta-row">
             <dt>Base datos</dt>
             <dd title={waiter.database}>{waiter.database ?? '—'}</dd>
           </div>

@@ -71,6 +71,7 @@ export default function MetricLineChart({
 
   const active = hovered === null ? null : points[hovered]
   const activeX = hovered === null ? 0 : (hovered / span) * 100
+  const tooltipOnLeft = activeX > 80
   const xLabels = count
     ? [0, Math.round((count - 1) / 3), Math.round(((count - 1) * 2) / 3), count - 1].map(
         (index) => formatClock(points[index].t),
@@ -204,8 +205,8 @@ export default function MetricLineChart({
 
               {active ? (
                 <div
-                  className="line-chart__tooltip"
-                  style={{ left: `${Math.min(Math.max(activeX, 14), 86)}%` }}
+                  className={`line-chart__tooltip${tooltipOnLeft ? ' is-left' : ''}`}
+                  style={{ left: `${activeX}%` }}
                   role="status"
                 >
                   <span className="line-chart__tooltip-time">

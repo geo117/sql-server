@@ -36,9 +36,10 @@ src/
 ├── components/
 │   ├── common/                   BrandMark, Navbar, Sidebar, StatCard, Pill,
 │   │                             EmptyState, Skeleton, ConnectionBadge…
-│   ├── dashboard/                PulsePanel, AlertFeed, AgentJobsPanel,
-│   │                             ActiveProcessesTable, BlockingChain,
-│   │                             ProcessDetailModal, JobDetailModal, EngineStrip
+│   ├── dashboard/                PulsePanel, AlertFeed, DashboardWorkbench,
+│   │                             AgentJobsPanel, ActiveProcessesTable,
+│   │                             BlockingChain, ProcessDetailModal,
+│   │                             JobDetailModal, EngineStrip
 │   ├── analysis/                 ProcessBarChart, MetricLineChart
 │   └── layout/DashboardLayout.jsx
 ├── context/                      Estado global y polling (MonitorProvider)
