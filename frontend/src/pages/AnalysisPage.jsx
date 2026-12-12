@@ -82,7 +82,7 @@ export default function AnalysisPage() {
       <div className="analysis-summary" role="group" aria-label="Resumen de la ventana">
         <SummaryItem
           icon={<FaClock aria-hidden="true" />}
-          label="Ventana"
+          label="Ventana" 
           value={
             samples.length < 2
               ? 'recopilando'
